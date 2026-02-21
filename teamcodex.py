@@ -1,87 +1,131 @@
 import streamlit as st
-from openai import OpenAI
+import requests
+import time
+import json
 
-# 1. Configuration & UI Setup
-st.set_page_config(page_title="Marketing AI Agent", page_icon="🚀", layout="wide")
+# --- CONFIGURATION ---
+# The API key is provided by the environment at runtime
+apiKey = ""
 
-# Sidebar for Settings
-with st.sidebar:
-    st.title("🤖 Agent Settings")
-    api_key = st.text_input("OpenAI API Key", type="password")
-    client = OpenAI(api_key=api_key) if api_key else None
+def call_gemini_api(prompt, system_prompt="You are a professional marketing expert."):
+    """Utility to call Gemini for text generation with exponential backoff."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key={apiKey}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "systemInstruction": {"parts": [{"text": system_prompt}]}
+    }
     
-    st.divider()
-    platform = st.selectbox("Target Platform", ["Instagram", "Facebook", "LinkedIn", "Twitter/X"])
-    tone = st.select_slider("Ad Tone", options=["Professional", "Witty", "Urgent", "Friendly"])
-    generate_image = st.checkbox("Generate Matching Visual", value=True)
+    for delay in [1, 2, 4, 8, 16]:
+        try:
+            response = requests.post(url, json=payload)
+            if response.status_code == 200:
+                result = response.json()
+                return result.get('candidates', [{}])[0].get('content', {}).get('parts', [{}])[0].get('text', "")
+        except Exception:
+            pass
+        time.sleep(delay)
+    return None
 
-st.title("🚀 Marketing AI Agent")
-st.caption("Generate high-converting ads and visuals in seconds.")
+def generate_marketing_image(prompt):
+    """Utility to generate images using Imagen 4.0."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key={apiKey}"
+    payload = {
+        "instances": {"prompt": prompt},
+        "parameters": {"sampleCount": 1}
+    }
+    
+    for delay in [1, 2, 4, 8, 16]:
+        try:
+            response = requests.post(url, json=payload)
+            if response.status_code == 200:
+                result = response.json()
+                b64_data = result.get('predictions', [{}])[0].get('bytesBase64Encoded', "")
+                return f"data:image/png;base64,{b64_data}"
+        except Exception:
+            pass
+        time.sleep(delay)
+    return None
 
-# 2. Initialize Chat History
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+# --- UI DESIGN ---
+st.set_page_config(page_title="AdVantage AI", page_icon="🚀", layout="wide")
 
-# Display Chat History
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-        if "image" in message:
-            st.image(message["image"], caption="Generated Ad Visual")
+# Custom CSS for a premium look
+st.markdown("""
+    <style>
+    .main { background-color: #f8f9fa; }
+    .stButton>button { width: 100%; border-radius: 8px; height: 3em; background-color: #4F46E5; color: white; }
+    .ad-box { padding: 20px; border-radius: 10px; border: 1px solid #e0e0e0; background-color: white; margin-bottom: 20px; }
+    </style>
+    """, unsafe_allow_html=True)
 
-# 3. Chat Input & Agent Logic
-if prompt := st.chat_input("e.g., 'A sustainable coffee brand launching a new organic blend'"):
-    if not api_key:
-        st.error("Please add your OpenAI API Key in the sidebar!")
-        st.stop()
+st.title("🚀 AdVantage AI: Marketing Suite")
+st.markdown("Generate professional ad copy and visuals in seconds using Google's latest AI models.")
 
-    # Display User Message
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+tabs = st.tabs(["📝 Ad Copy Generator", "🎨 Visual Designer"])
 
-    # Agent Response Logic
-    with st.chat_message("assistant"):
-        with st.status("🧠 Thinking and Designing...", expanded=True) as status:
-            
-            # A. Generate Ad Copy
-            st.write("✍️ Crafting ad copy...")
-            system_prompt = f"You are a world-class marketing expert. Create a {platform} ad in a {tone} tone."
-            text_response = client.chat.completions.create(
-                model="gpt-4o",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Create an ad for: {prompt}"}
-                ]
-            )
-            ad_text = text_response.choices[0].message.content
-            
-            # B. Generate Image (Optional)
-            image_url = None
-            if generate_image:
-                st.write("🎨 Generating marketing visual...")
-                img_prompt_res = client.chat.completions.create(
-                    model="gpt-4o",
-                    messages=[{"role": "user", "content": f"Describe a professional marketing image for: {prompt}. Output only the prompt."}]
-                )
-                img_gen = client.images.generate(
-                    model="dall-e-3",
-                    prompt=img_prompt_res.choices[0].message.content,
-                    size="1024x1024",
-                    quality="standard",
-                    n=1
-                )
-                image_url = img_gen.data[0].url
+# --- TAB 1: AD COPY GENERATOR ---
+with tabs[0]:
+    col1, col2 = st.columns([1, 2])
+    
+    with col1:
+        st.subheader("Campaign Details")
+        product_name = st.text_input("Product/Service Name", placeholder="e.g. Eco-Friendly Water Bottle")
+        target_audience = st.text_input("Target Audience", placeholder="e.g. Outdoor enthusiasts, Gen Z")
+        platform = st.selectbox("Platform", ["Instagram", "Facebook", "LinkedIn", "Google Search", "Email Campaign"])
+        tone = st.select_slider("Tone of Voice", options=["Professional", "Casual", "Hype", "Empathetic"])
+        
+        if st.button("Generate Ad Copy"):
+            if product_name:
+                with st.spinner("Writing compelling copy..."):
+                    prompt = f"Create a high-converting {platform} ad for '{product_name}'. Target: {target_audience}. Tone: {tone}. Include a hook, body, and CTA."
+                    copy = call_gemini_api(prompt)
+                    if copy:
+                        st.session_state['ad_copy'] = copy
+            else:
+                st.warning("Please enter a product name.")
 
-            status.update(label="✅ Content Ready!", state="complete", expanded=False)
+    with col2:
+        st.subheader("Your Generated Ad")
+        if 'ad_copy' in st.session_state:
+            st.markdown(f'<div class="ad-box">{st.session_state["ad_copy"]}</div>', unsafe_allow_html=True)
+            st.button("📋 Copy to Clipboard", on_click=lambda: st.write("Copying functionality requires specific browser permissions in some environments."))
+        else:
+            st.info("Fill in the details on the left and click 'Generate' to see the magic.")
 
-        # Show Output
-        st.markdown(ad_text)
-        if image_url:
-            st.image(image_url)
+# --- TAB 2: VISUAL DESIGNER ---
+with tabs[1]:
+    st.subheader("AI Visual Creator")
+    img_col1, img_col2 = st.columns([1, 1])
+    
+    with img_col1:
+        img_desc = st.text_area("Describe the visual you want", placeholder="e.g. A high-end minimalist water bottle on a marble table with soft sunlight hitting it.")
+        style_preset = st.selectbox("Style Preset", ["Photorealistic", "Studio Lighting", "3D Render", "Vector Art", "Cinematic"])
+        
+        if st.button("Generate Image"):
+            if img_desc:
+                with st.spinner("Generating premium visual..."):
+                    # Enhance the prompt automatically for better results
+                    enhanced_prompt = f"Professional commercial photography of {img_desc}, {style_preset} style, high resolution, 8k, marketing quality."
+                    img_url = generate_marketing_image(enhanced_prompt)
+                    if img_url:
+                        st.session_state['gen_image'] = img_url
+                    else:
+                        st.error("Failed to generate image. Please try again.")
+            else:
+                st.warning("Please describe your visual.")
 
-        # Save to Session State
-        history_entry = {"role": "assistant", "content": ad_text}
-        if image_url:
-            history_entry["image"] = image_url
-        st.session_state.messages.append(history_entry)
+    with img_col2:
+        if 'gen_image' in st.session_state:
+            st.image(st.session_state['gen_image'], use_container_width=True, caption="Generated Ad Visual")
+            st.download_button("Download Image", data=st.session_state['gen_image'], file_name="ad_visual.png", mime="image/png")
+        else:
+            st.info("Your AI-generated image will appear here.")
+
+# --- FOOTER ---
+st.sidebar.title("AdVantage AI Settings")
+st.sidebar.info("This tool uses Gemini 2.5 Flash for text and Imagen 4.0 for visuals.")
+if st.sidebar.button("Clear History"):
+    for key in ['ad_copy', 'gen_image']:
+        if key in st.session_state:
+            del st.session_state[key]
+    st.rerun()
